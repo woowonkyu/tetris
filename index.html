@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TETRIS</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: radial-gradient(circle at 50% 10%, #25356e 0, #111838 35%, #090d20 75%);
+      color: #f7f8ff;
+    }
+    .game { display: flex; gap: 24px; align-items: flex-start; padding: 24px; }
+    .board-wrap { position: relative; box-shadow: 0 18px 50px #0009; }
+    canvas { display: block; border: 3px solid #8298ff; background: #090d1f; }
+    #overlay {
+      position: absolute; inset: 0; display: grid; place-content: center; text-align: center;
+      background: #090d1fcc; font-size: 1.45rem; font-weight: 800; letter-spacing: .04em;
+    }
+    #overlay[hidden] { display: none; }
+    #overlay small { margin-top: 8px; font-size: .8rem; font-weight: 500; opacity: .8; }
+    .panel { width: 155px; }
+    h1 { margin: 0 0 18px; font-size: 2rem; letter-spacing: .16em; color: #aabaff; }
+    .stat { padding: 12px 0; border-top: 1px solid #ffffff2a; }
+    .label { display: block; font-size: .72rem; color: #aeb8de; letter-spacing: .1em; }
+    .value { font-weight: 800; font-size: 1.35rem; }
+    #next { margin: 8px 0 18px; border: 1px solid #4d5b9e; background: #090d1f; }
+    button {
+      width: 100%; margin-top: 8px; padding: 10px; border: 0; border-radius: 7px;
+      background: #7186ed; color: white; font: inherit; font-weight: 700; cursor: pointer;
+    }
+    button:hover { background: #91a2ff; }
+    .help { margin-top: 20px; font-size: .78rem; line-height: 1.8; color: #b5bfdf; }
+    .controls { display: none; }
+    @media (max-width: 580px) {
+      .game { gap: 14px; padding: 14px; flex-wrap: wrap; justify-content: center; }
+      #board { width: 240px; height: 480px; }
+      .panel { width: 130px; }
+      h1 { font-size: 1.45rem; margin-bottom: 8px; }
+      .controls { display: grid; grid-template-columns: repeat(3, 58px); gap: 7px; width: 100%; justify-content: center; }
+      .controls button { margin: 0; font-size: 1.1rem; }
+      .controls .down { grid-column: 2; }
+      .help { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="game">
+    <div class="board-wrap">
+      <canvas id="board" width="300" height="600" aria-label="테트리스 게임 화면"></canvas>
+      <div id="overlay"><span>게임 시작</span><small>Enter 키를 눌러 시작하세요</small></div>
+    </div>
+    <aside class="panel">
+      <h1>TETRIS</h1>
+      <div class="stat"><span class="label">SCORE</span><span class="value" id="score">0</span></div>
+      <div class="stat"><span class="label">LINES</span><span class="value" id="lines">0</span></div>
+      <div class="stat"><span class="label">LEVEL</span><span class="value" id="level">1</span></div>
+      <span class="label">NEXT</span><canvas id="next" width="120" height="100"></canvas>
+      <button id="pause">일시정지</button>
+      <button id="restart">다시 시작</button>
+      <p class="help">← → 이동<br>↑ 회전<br>↓ 빠르게 내리기<br>Space 즉시 내리기<br>P 일시정지</p>
+    </aside>
+    <div class="controls" aria-label="모바일 조작 버튼">
+      <button data-key="ArrowLeft">←</button><button data-key="ArrowUp">↻</button><button data-key="ArrowRight">→</button>
+      <button class="down" data-key="ArrowDown">↓</button>
+    </div>
+  </main>
+  <script>
+    const board = document.querySelector('#board'), ctx = board.getContext('2d');
+    const nextCanvas = document.querySelector('#next'), nextCtx = nextCanvas.getContext('2d');
+    const overlay = document.querySelector('#overlay');
+    const COLS = 10, ROWS = 20, SIZE = 30;
+    const colors = [null, '#5ad8ff', '#6173ff', '#ffab54', '#ffe56a', '#70e394', '#d674f3', '#ff7086'];
+    const shapes = [
+      [], [[1,1,1,1]], [[2,0,0],[2,2,2]], [[0,0,3],[3,3,3]], [[4,4],[4,4]],
+      [[0,5,5],[5,5,0]], [[0,6,0],[6,6,6]], [[7,7,0],[0,7,7]]
+    ];
+    let grid, piece, next, score, lines, level, running = false, paused = false, last = 0, dropCounter = 0;
+
+    const newGrid = () => Array.from({length: ROWS}, () => Array(COLS).fill(0));
+    const clone = m => m.map(row => [...row]);
+    function randomPiece() { const type = 1 + Math.floor(Math.random() * 7); return { matrix: clone(shapes[type]), x: 3, y: 0 }; }
+    function collide(p) {
+      return p.matrix.some((row, y) => row.some((v, x) => v &&
+        (x + p.x < 0 || x + p.x >= COLS || y + p.y >= ROWS || (y + p.y >= 0 && grid[y + p.y][x + p.x]))));
+    }
+    function drawCell(context, x, y, value, size = SIZE) {
+      if (!value) return;
+      context.fillStyle = colors[value]; context.fillRect(x * size, y * size, size, size);
+      context.fillStyle = '#ffffff44'; context.fillRect(x * size + 3, y * size + 3, size - 6, 4);
+      context.strokeStyle = '#05081788'; context.strokeRect(x * size, y * size, size, size);
+    }
+    function draw() {
+      ctx.clearRect(0, 0, board.width, board.height);
+      ctx.strokeStyle = '#ffffff0c';
+      for (let x = 0; x <= COLS; x++) { ctx.beginPath(); ctx.moveTo(x * SIZE, 0); ctx.lineTo(x * SIZE, board.height); ctx.stroke(); }
+      for (let y = 0; y <= ROWS; y++) { ctx.beginPath(); ctx.moveTo(0, y * SIZE); ctx.lineTo(board.width, y * SIZE); ctx.stroke(); }
+      grid.forEach((row, y) => row.forEach((v, x) => drawCell(ctx, x, y, v)));
+      piece.matrix.forEach((row, y) => row.forEach((v, x) => { if (v) drawCell(ctx, x + piece.x, y + piece.y, v); }));
+      drawNext();
+    }
+    function drawNext() {
+      nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+      const s = 20, w = next.matrix[0].length * s, h = next.matrix.length * s;
+      next.matrix.forEach((row, y) => row.forEach((v, x) => { if (v) drawCell(nextCtx, x + (120 / s - w / s) / 2, y + (100 / s - h / s) / 2, v, s); }));
+    }
+    function merge() { piece.matrix.forEach((row, y) => row.forEach((v, x) => { if (v && y + piece.y >= 0) grid[y + piece.y][x + piece.x] = v; })); }
+    function clearLines() {
+      let count = 0;
+      for (let y = ROWS - 1; y >= 0; y--) if (grid[y].every(Boolean)) { grid.splice(y, 1); grid.unshift(Array(COLS).fill(0)); count++; y++; }
+      if (count) { lines += count; score += [0, 100, 300, 500, 800][count] * level; level = Math.floor(lines / 10) + 1; updateStats(); }
+    }
+    function updateStats() { scoreEl.textContent = score; linesEl.textContent = lines; levelEl.textContent = level; }
+    const scoreEl = document.querySelector('#score'), linesEl = document.querySelector('#lines'), levelEl = document.querySelector('#level');
+    function spawn() { piece = next; next = randomPiece(); if (collide(piece)) gameOver(); }
+    function drop() { piece.y++; if (collide(piece)) { piece.y--; merge(); clearLines(); spawn(); } dropCounter = 0; }
+    function move(dx) { piece.x += dx; if (collide(piece)) piece.x -= dx; }
+    function rotate() {
+      const old = piece.matrix; piece.matrix = old[0].map((_, i) => old.map(row => row[i]).reverse());
+      const x = piece.x; for (const offset of [0, -1, 1, -2, 2]) { piece.x = x + offset; if (!collide(piece)) return; } piece.x = x; piece.matrix = old;
+    }
+    function hardDrop() { do { piece.y++; } while (!collide(piece)); piece.y--; merge(); clearLines(); spawn(); dropCounter = 0; }
+    function loop(time = 0) { if (!running) return; const delta = time - last; last = time; if (!paused) { dropCounter += delta; if (dropCounter > Math.max(100, 800 - (level - 1) * 65)) drop(); draw(); } requestAnimationFrame(loop); }
+    function gameOver() { running = false; overlay.innerHTML = '<span>GAME OVER</span><small>Enter 키를 눌러 다시 시작하세요</small>'; overlay.hidden = false; }
+    function start() { grid = newGrid(); score = lines = 0; level = 1; next = randomPiece(); piece = randomPiece(); running = true; paused = false; last = 0; updateStats(); overlay.hidden = true; document.querySelector('#pause').textContent = '일시정지'; requestAnimationFrame(loop); }
+    function togglePause() { if (!running) return; paused = !paused; overlay.innerHTML = paused ? '<span>일시정지</span><small>P 키를 눌러 계속하세요</small>' : ''; overlay.hidden = !paused; document.querySelector('#pause').textContent = paused ? '계속하기' : '일시정지'; }
+    function handle(key) {
+      if (key === 'Enter' && !running) return start(); if (key === 'p' || key === 'P') return togglePause();
+      if (!running || paused) return; if (key === 'ArrowLeft') move(-1); else if (key === 'ArrowRight') move(1); else if (key === 'ArrowDown') drop(); else if (key === 'ArrowUp') rotate(); else if (key === ' ') hardDrop(); draw();
+    }
+    document.addEventListener('keydown', e => { if (['ArrowLeft','ArrowRight','ArrowDown','ArrowUp',' '].includes(e.key)) e.preventDefault(); handle(e.key); });
+    document.querySelector('#restart').onclick = start; document.querySelector('#pause').onclick = togglePause;
+    document.querySelectorAll('[data-key]').forEach(b => b.addEventListener('click', () => handle(b.dataset.key)));
+    grid = newGrid(); piece = randomPiece(); next = randomPiece(); draw();
+  </script>
+</body>
+</html>
